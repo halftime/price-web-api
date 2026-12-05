@@ -5,7 +5,7 @@ Because [googlefinance()](https://support.google.com/docs/answer/3093281?hl=en) 
 ## Features
 
 - Local-network endpoints to add investments, submit daily prices and FX rates, and delete individual price or FX records.
-- Public JSON and XML price reads for spreadsheets, including [IMPORTXML](https://support.google.com/docs/answer/3093342).
+- Public JSON and XML price and FX reads for spreadsheets, including [IMPORTXML](https://support.google.com/docs/answer/3093342).
 - Stored prices include a currency, which defaults to USD on submission; price reads default to EUR and accept another requested currency.
 - SQLite storage with automatic EF Core migrations and Docker support.
 
@@ -29,6 +29,10 @@ Use `http://localhost:8080` as the base URL. Dates use `yyyy-MM-dd`.
 | One daily price | `/pricerecord/{ticker}/{date}` |
 | One daily price in XML | `/pricerecord.xml/{ticker}/{date}` |
 | One daily price in XML (same exact-date lookup) | `/nonnullprice.xml/{ticker}/{date}` |
+| One daily FX rate | `/fxrecord/{baseCurrency}/{quoteCurrency}/{date}` |
+| One daily FX rate in XML | `/fxrecord.xml/{baseCurrency}/{quoteCurrency}/{date}` |
+| All stored FX records | `/fxrecords` |
+| All stored FX records in XML | `/fxrecords.xml` |
 
 Price responses include `symbol`, `price`, `currency`, and `date`. **Omit the `currency` query parameter to receive the price in EUR.** Missing price records still return `404 Not Found`; the API does not invent a price or substitute a different date. Ticker lookups are case-insensitive. Currency does not change the price record key: there is one stored record per ticker and date.
 
@@ -88,6 +92,43 @@ The formula above returns EUR by default. To request another currency, append th
 =IMPORTXML("http://ignc.dev:8080/pricerecord.xml/" & TICKERCELL & "/" & TEXT(DATECELL;"YYYY-MM-DD") & "?currency=GBP";"/PriceRecord/price";"en_US")
 ```
 
+### Fetch FX rates
+
+List all stored FX records across all currency pairs and dates:
+
+```http
+GET /fxrecords
+GET /fxrecords.xml
+```
+
+Both endpoints are public and return `200 OK`, ordered by base currency, quote currency, then date ascending. JSON returns an array; XML uses a `FxRecords` root containing `FxRecord` elements, with rates at `/FxRecords/FxRecord/rate`. An empty database returns `[]` or an empty `FxRecords` element.
+
+FX reads are public and return the stored record for an explicit currency pair and date:
+
+```http
+GET /fxrecord/USD/EUR/2026-12-01
+GET /fxrecord.xml/USD/EUR/2026-12-01
+```
+
+The JSON response includes `baseCurrency`, `quoteCurrency`, `date`, and `rate`. The XML response uses the `FxRecord` root with the same fields, including an ISO date:
+
+```xml
+<FxRecord>
+  <baseCurrency>USD</baseCurrency>
+  <quoteCurrency>EUR</quoteCurrency>
+  <date>2026-12-01</date>
+  <rate>0.92</rate>
+</FxRecord>
+```
+
+This illustrative rate means `1 USD = 0.92 EUR`. Currency codes are case-insensitive and whitespace is trimmed. The pair's direction and date must match a stored record: these reads do not calculate inverse rates or substitute an older date. A missing record returns `404 Not Found`; malformed currency pairs, identical currencies, or invalid dates return `400 Bad Request`.
+
+To import a daily FX rate into Google Sheets:
+
+```text
+=IMPORTXML("http://ignc.dev:8080/fxrecord.xml/USD/EUR/" & TEXT(DATECELL;"YYYY-MM-DD");"/FxRecord/rate";"en_US")
+```
+
 ## Local-network write API
 
 All POST and DELETE routes below use `LocalNetworkOnlyFilter`. The socket peer must be loopback (`127.0.0.1` or `::1`) or in one of these existing allowed subnets: `192.168.0.0/24`, `192.168.1.0/24`, `192.168.129.0/24`, `172.17.0.0/24`, or `172.18.0.0/24`. IPv4-mapped IPv6 addresses are supported. Other peers receive `403 Forbidden`; an unavailable peer address receives `400 Bad Request`. Forwarded client-IP headers are not used by the filter.
@@ -139,7 +180,7 @@ Content-Type: application/json
 
 This illustrative rate means **1 USD = 0.92 EUR**. Both currencies, date, and rate are required. Currency codes follow the normalization rules above and must differ; rate must be positive. No investment definition is needed for an FX pair. Rates are stored as decimals without application rounding.
 
-The key is `(baseCurrency, quoteCurrency, date)`. A new record returns `201 Created`; resubmitting the same key replaces its rate and returns `200 OK`. Reverse pairs and other dates are separate records; reciprocal rates are not generated. Invalid payloads return `400 Bad Request`; a conflicting database write returns `409 Conflict` and can be retried. There is currently no public FX read endpoint.
+The key is `(baseCurrency, quoteCurrency, date)`. A new record returns `201 Created`; resubmitting the same key replaces its rate and returns `200 OK`. Reverse pairs and other dates are separate records; reciprocal rates are not generated. Invalid payloads return `400 Bad Request`; a conflicting database write returns `409 Conflict` and can be retried. Retrieve submitted records through the public FX GET routes above.
 
 ### Delete records
 
@@ -161,4 +202,4 @@ Executable examples are in [price-web-api.http](./price-web-api.http). See also 
 dotnet test tests/price-web-api.Tests/price-web-api.Tests.csproj
 ```
 
-Tests run against isolated in-memory SQLite databases and a local HTTP test host. They cover migration of an existing database, USD submission defaults, EUR read defaults, JSON/XML conversion into other currencies, direct and inverse FX rates, missing conversion rates, FX validation and updates, scoped deletions, and the network restrictions on both DELETE routes.
+Tests run against isolated in-memory SQLite databases and a local HTTP test host. They cover migration of an existing database, USD submission defaults, EUR read defaults, JSON/XML conversion into other currencies, direct and inverse FX rates, missing conversion rates, public JSON/XML FX reads, FX validation and updates, scoped deletions, and the network restrictions on both DELETE routes.

@@ -34,6 +34,22 @@ Content-Type: application/json
   "rate": 0.92
 }
 
+### Fetch all FX records in JSON (public)
+GET {{price_web_api_HostAddress}}/fxrecords
+Accept: application/json
+
+### Fetch all FX records in XML (public)
+GET {{price_web_api_HostAddress}}/fxrecords.xml
+Accept: application/xml
+
+### Fetch a daily FX record in JSON (public)
+GET {{price_web_api_HostAddress}}/fxrecord/USD/EUR/2026-12-01
+Accept: application/json
+
+### Fetch a daily FX record in XML (public)
+GET {{price_web_api_HostAddress}}/fxrecord.xml/USD/EUR/2026-12-01
+Accept: application/xml
+
 ### Delete one price record (local network only)
 DELETE {{price_web_api_HostAddress}}/pricerecord/V3AA/2026-12-01
 

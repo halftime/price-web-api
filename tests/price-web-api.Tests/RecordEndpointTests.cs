@@ -82,6 +82,10 @@ public class RecordEndpointTests
         Assert.Equal("USD", body.GetProperty("baseCurrency").GetString());
         Assert.Equal("EUR", body.GetProperty("quoteCurrency").GetString());
         Assert.Equal(0.91234567m, body.GetProperty("rate").GetDecimal());
+        var fetched = await api.Client.GetFromJsonAsync<JsonElement>(created.Headers.Location);
+        Assert.Equal(0.91234567m, fetched.GetProperty("rate").GetDecimal());
+        Assert.Equal("2026-12-01", fetched.GetProperty("date").GetString());
+        Assert.False(fetched.TryGetProperty("dateString", out _));
         Assert.Equal(HttpStatusCode.Created, (await api.Client.PostAsJsonAsync("/addfxrecord", new
         {
             baseCurrency = "USD", quoteCurrency = "EUR", date = "2026-12-02", rate = 0.93m
@@ -187,6 +191,127 @@ public class RecordEndpointTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         await using var scope = api.App.Services.CreateAsyncScope();
         Assert.Empty(await scope.ServiceProvider.GetRequiredService<PriceContext>().FxRecords.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData("/fxrecord/usd/eur/2026-12-01", false)]
+    [InlineData("/fxrecord.xml/usd/eur/2026-12-01", true)]
+    [InlineData("/fxrecord/%20usd%20/%20eur%20/2026-12-01", false)]
+    [InlineData("/fxrecord.xml/%20usd%20/%20eur%20/2026-12-01", true)]
+    public async Task FxReadsArePublicAndReturnTheStoredPairAndDate(string route, bool asXml)
+    {
+        await using var api = await TestApi.StartAsync();
+        await api.SeedRecordsAsync();
+        api.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "203.0.113.10");
+
+        var response = await api.Client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        if (asXml)
+        {
+            Assert.Equal("application/xml", response.Content.Headers.ContentType?.MediaType);
+            var xml = System.Xml.Linq.XDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("FxRecord", xml.Root!.Name.LocalName);
+            Assert.Equal("USD", xml.Root.Element("baseCurrency")?.Value);
+            Assert.Equal("EUR", xml.Root.Element("quoteCurrency")?.Value);
+            Assert.Equal("2026-12-01", xml.Root.Element("date")?.Value);
+            Assert.Equal(0.92m, decimal.Parse(xml.Root.Element("rate")!.Value, System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("USD", json.GetProperty("baseCurrency").GetString());
+            Assert.Equal("EUR", json.GetProperty("quoteCurrency").GetString());
+            Assert.Equal("2026-12-01", json.GetProperty("date").GetString());
+            Assert.Equal(0.92m, json.GetProperty("rate").GetDecimal());
+        }
+
+        await using var scope = api.App.Services.CreateAsyncScope();
+        Assert.Equal(3, await scope.ServiceProvider.GetRequiredService<PriceContext>().FxRecords.CountAsync());
+    }
+
+    [Theory]
+    [InlineData("/fxrecord/USD/EUR/2026-12-03", HttpStatusCode.NotFound)]
+    [InlineData("/fxrecord.xml/USD/EUR/2026-12-03", HttpStatusCode.NotFound)]
+    [InlineData("/fxrecord/EUR/USD/2026-12-02", HttpStatusCode.NotFound)]
+    [InlineData("/fxrecord.xml/EUR/USD/2026-12-02", HttpStatusCode.NotFound)]
+    [InlineData("/fxrecord/US/EUR/2026-12-01", HttpStatusCode.BadRequest)]
+    [InlineData("/fxrecord.xml/USD/EU1/2026-12-01", HttpStatusCode.BadRequest)]
+    [InlineData("/fxrecord/USD/usd/2026-12-01", HttpStatusCode.BadRequest)]
+    [InlineData("/fxrecord.xml/USD/usd/2026-12-01", HttpStatusCode.BadRequest)]
+    [InlineData("/fxrecord/USD/EUR/invalid", HttpStatusCode.BadRequest)]
+    [InlineData("/fxrecord.xml/USD/EUR/2026-02-30", HttpStatusCode.BadRequest)]
+    public async Task FxReadsRejectInvalidRequestsAndReturnNotFoundForMissingStoredRates(string route, HttpStatusCode expected)
+    {
+        await using var api = await TestApi.StartAsync();
+        await api.SeedRecordsAsync();
+        Assert.Equal(expected, (await api.Client.GetAsync(route)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/fxrecords", false)]
+    [InlineData("/fxrecords.xml", true)]
+    public async Task AllFxReadsArePublicAndIncludeEveryPairAndDateInOrder(string route, bool asXml)
+    {
+        await using var api = await TestApi.StartAsync();
+        await api.SeedRecordsAsync();
+        api.Client.DefaultRequestHeaders.Add("X-Test-Remote-IP", "203.0.113.10");
+
+        var response = await api.Client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var expected = new[]
+        {
+            ("EUR", "USD", "2026-12-01", 1.08m),
+            ("USD", "EUR", "2026-12-01", 0.92m),
+            ("USD", "EUR", "2026-12-02", 0.93m)
+        };
+
+        if (asXml)
+        {
+            Assert.Equal("application/xml", response.Content.Headers.ContentType?.MediaType);
+            var xml = System.Xml.Linq.XDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("FxRecords", xml.Root!.Name.LocalName);
+            var records = xml.Root.Elements("FxRecord").Select(record => (
+                record.Element("baseCurrency")!.Value,
+                record.Element("quoteCurrency")!.Value,
+                record.Element("date")!.Value,
+                decimal.Parse(record.Element("rate")!.Value, System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.Equal(expected, records);
+        }
+        else
+        {
+            Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(JsonValueKind.Array, json.ValueKind);
+            var records = json.EnumerateArray().Select(record => (
+                record.GetProperty("baseCurrency").GetString()!,
+                record.GetProperty("quoteCurrency").GetString()!,
+                record.GetProperty("date").GetString()!,
+                record.GetProperty("rate").GetDecimal()));
+            Assert.Equal(expected, records);
+        }
+    }
+
+    [Theory]
+    [InlineData("/fxrecords", false)]
+    [InlineData("/fxrecords.xml", true)]
+    public async Task AllFxReadsReturnAnEmptyCollectionWhenNoRatesExist(string route, bool asXml)
+    {
+        await using var api = await TestApi.StartAsync();
+        var response = await api.Client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        if (asXml)
+        {
+            var xml = System.Xml.Linq.XDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("FxRecords", xml.Root!.Name.LocalName);
+            Assert.Empty(xml.Root.Elements());
+        }
+        else
+        {
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(JsonValueKind.Array, json.ValueKind);
+            Assert.Equal(0, json.GetArrayLength());
+        }
     }
 
     [Fact]
