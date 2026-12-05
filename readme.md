@@ -36,6 +36,8 @@ Use `http://localhost:8080` as the base URL. Dates use `yyyy-MM-dd`.
 
 Price responses include `symbol`, `price`, `currency`, and `date`. **Omit the `currency` query parameter to receive the price in EUR.** Missing price records still return `404 Not Found`; the API does not invent a price or substitute a different date. Ticker lookups are case-insensitive. Currency does not change the price record key: there is one stored record per ticker and date.
 
+Prices in JSON and XML responses are rounded to two decimal places, including submission responses and converted prices. Halfway values round away from zero (for example, `1.005` becomes `1.01`), and trailing zeros are included (`1.00`). JSON prices remain numbers. Stored prices and FX rates retain their precision; rounding happens only when writing a price to a response.
+
 ### Fetch a fund repriced in another currency
 
 All five price routes above accept an optional `?currency=XXX` query parameter. This selects the currency of the returned price and leaves the stored record unchanged:
@@ -66,13 +68,13 @@ For example, a stored price of `100 USD` with a same-date `USD/EUR` rate of `0.9
 ```json
 {
   "symbol": "V3AA",
-  "price": 92,
+  "price": 92.00,
   "currency": "EUR",
   "date": "2026-12-01"
 }
 ```
 
-Submit the necessary FX rates through `/addfxrecord` first. The API multiplies by a direct rate (`USD/GBP` when converting USD to GBP), or divides by the reverse rate (`GBP/USD`) if no direct rate exists. A direct rate takes precedence when both exist. The FX date must match each price record's date exactly; there is no fallback to older rates or conversion through an intermediate currency. When the stored and requested currencies match, no FX rate is needed. Conversion uses decimal arithmetic without additional rounding.
+Submit the necessary FX rates through `/addfxrecord` first. The API multiplies by a direct rate (`USD/GBP` when converting USD to GBP), or divides by the reverse rate (`GBP/USD`) if no direct rate exists. A direct rate takes precedence when both exist. The FX date must match each price record's date exactly; there is no fallback to older rates or conversion through an intermediate currency. When the stored and requested currencies match, no FX rate is needed. Conversion uses the full stored decimal precision and rounds the final returned price to two decimal places.
 
 An invalid requested currency returns `400 Bad Request`. A price that exists but cannot be converted because its FX rate is missing returns `422 Unprocessable Entity` with the missing pair and date. A history request also returns `422` if any record cannot be converted, so responses never mix requested and unconverted currencies. A converted value outside the supported decimal range also returns `422`.
 

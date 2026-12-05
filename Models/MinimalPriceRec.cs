@@ -23,7 +23,18 @@ public class MinimalPriceRec
 
     [Column(TypeName = "decimal(8,2)")]
     [Required(ErrorMessage = "price is required")]
+    [JsonConverter(typeof(PriceJsonConverter))]
+    [XmlIgnore]
     public required decimal price {get; set; }// some records have price as null but nav as non-null
+
+    [NotMapped]
+    [JsonIgnore]
+    [XmlElement("price")]
+    public string PriceString
+    {
+        get => PriceFormatting.Format(price);
+        set => price = decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     [Required]
     [MaxLength(4)]

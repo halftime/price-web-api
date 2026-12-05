@@ -439,6 +439,92 @@ public class RecordEndpointTests
         Assert.Contains("2026-12-02", await response.Content.ReadAsStringAsync());
     }
 
+    [Theory]
+    [InlineData("/pricerecord/V3AA/2026-12-01?currency=USD", "1.00")]
+    [InlineData("/prices/V3AA?currency=USD", "1.00")]
+    [InlineData("/pricerecord.xml/V3AA/2026-12-01?currency=USD", "1.00")]
+    [InlineData("/prices.xml/V3AA?currency=USD", "1.00")]
+    [InlineData("/nonnullprice.xml/V3AA/2026-12-01?currency=USD", "1.00")]
+    [InlineData("/pricerecord/V3AA/2026-12-01", "1.51")]
+    [InlineData("/prices/V3AA", "1.51")]
+    [InlineData("/pricerecord.xml/V3AA/2026-12-01", "1.51")]
+    [InlineData("/prices.xml/V3AA", "1.51")]
+    [InlineData("/nonnullprice.xml/V3AA/2026-12-01", "1.51")]
+    public async Task AllPriceReadsRoundOnlyAfterConversionAndAlwaysIncludeTwoDecimals(string route, string expected)
+    {
+        await using var api = await TestApi.StartAsync();
+        await using (var scope = api.App.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PriceContext>();
+            db.PriceRecords.Add(new MinimalPriceRec { symbol = "V3AA", date = new(2026, 12, 1), price = 1.004m });
+            db.FxRecords.Add(new FxRecord { baseCurrency = "USD", quoteCurrency = "EUR", date = new(2026, 12, 1), rate = 1.5m });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await api.Client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        if (route.Contains(".xml"))
+        {
+            var xml = System.Xml.Linq.XDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(expected, xml.Descendants("price").Single().Value);
+        }
+        else
+        {
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            var record = json.ValueKind == JsonValueKind.Array ? json[0] : json;
+            var price = record.GetProperty("price");
+            Assert.Equal(JsonValueKind.Number, price.ValueKind);
+            Assert.Equal(expected, price.GetRawText());
+        }
+
+        await using var verifyScope = api.App.Services.CreateAsyncScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<PriceContext>();
+        Assert.Equal(1.004m, (await verifyDb.PriceRecords.SingleAsync()).price);
+        Assert.Equal(1.5m, (await verifyDb.FxRecords.SingleAsync()).rate);
+    }
+
+    [Theory]
+    [InlineData("1.005", "1.01")]
+    [InlineData("1.004", "1.00")]
+    [InlineData("1.999", "2.00")]
+    public async Task PriceSubmissionResponsesRoundWithoutLosingStoredPrecision(string submittedPrice, string expected)
+    {
+        await using var api = await TestApi.StartAsync();
+        var price = decimal.Parse(submittedPrice, System.Globalization.CultureInfo.InvariantCulture);
+        var payload = new { symbol = "V3AA", date = "2026-12-01", price };
+        var created = await api.Client.PostAsJsonAsync("/addpricerecord", payload);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var json = await created.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(expected, json.GetProperty("price").GetRawText());
+
+        // Duplicate submissions return the same rounded representation.
+        var updated = await api.Client.PostAsJsonAsync("/addpricerecord", payload);
+        Assert.Equal(HttpStatusCode.Conflict, updated.StatusCode);
+        var updatedJson = await updated.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(expected, updatedJson.GetProperty("price").GetRawText());
+
+        await using var scope = api.App.Services.CreateAsyncScope();
+        Assert.Equal(price, (await scope.ServiceProvider.GetRequiredService<PriceContext>().PriceRecords.SingleAsync()).price);
+    }
+
+    [Fact]
+    public async Task PricesConvertedWithInverseFxRatesRoundToTwoDecimals()
+    {
+        await using var api = await TestApi.StartAsync();
+        await using (var scope = api.App.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PriceContext>();
+            db.PriceRecords.Add(new MinimalPriceRec { symbol = "V3AA", date = new(2026, 12, 1), price = 10m });
+            db.FxRecords.Add(new FxRecord { baseCurrency = "EUR", quoteCurrency = "USD", date = new(2026, 12, 1), rate = 3m });
+            await db.SaveChangesAsync();
+        }
+
+        var json = await api.Client.GetFromJsonAsync<JsonElement>("/pricerecord/V3AA/2026-12-01");
+        Assert.Equal("3.33", json.GetProperty("price").GetRawText());
+        var xml = System.Xml.Linq.XDocument.Parse(await api.Client.GetStringAsync("/pricerecord.xml/V3AA/2026-12-01"));
+        Assert.Equal("3.33", xml.Root!.Element("price")?.Value);
+    }
+
     private sealed class TestApi(WebApplication app, SqliteConnection connection, HttpClient client) : IAsyncDisposable
     {
         public WebApplication App { get; } = app;
