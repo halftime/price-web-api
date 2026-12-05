@@ -8,6 +8,7 @@ public class PriceContext : DbContext
     public PriceContext(DbContextOptions<PriceContext> options) : base(options) { }
     public DbSet<Investment> Investments { get; set; } = null!;
     public DbSet<MinimalPriceRec> PriceRecords { get; set; } = null!;
+    public DbSet<FxRecord> FxRecords { get; set; } = null!;
     public DbSet<Fund> FundInfos { get; set; } = null!;
     public DbSet<PreciousMetal> PreciousMetals { get; set; } = null!;
 
@@ -23,6 +24,13 @@ public class PriceContext : DbContext
 
         modelBuilder.Entity<MinimalPriceRec>()
             .HasKey(pr => new { pr.symbol, pr.date });
+
+        modelBuilder.Entity<MinimalPriceRec>()
+            .Property(pr => pr.currency)
+            .HasDefaultValue("USD");
+
+        modelBuilder.Entity<FxRecord>()
+            .HasKey(fx => new { fx.baseCurrency, fx.quoteCurrency, fx.date });
 
     }
 }

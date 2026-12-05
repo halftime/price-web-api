@@ -25,6 +25,10 @@ public class MinimalPriceRec
     [Required(ErrorMessage = "price is required")]
     public required decimal price {get; set; }// some records have price as null but nav as non-null
 
+    [Required]
+    [MaxLength(4)]
+    public string currency { get; set; } = "USD";
+
     [Required(ErrorMessage = "date is required")]
     [XmlIgnore]
     public required DateOnly date { get; set; }

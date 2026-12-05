@@ -1,6 +1,41 @@
-@price_web_api_HostAddress = http://localhost:5068
+@price_web_api_HostAddress = http://localhost:8080
 
-GET {{price_web_api_HostAddress}}/weatherforecast/
+### Public price reads (EUR by default; needs same-date FX rates for non-EUR prices)
+GET {{price_web_api_HostAddress}}/prices/V3AA
 Accept: application/json
 
-###
+### Reprice a fund's daily price in GBP (needs a same-date FX rate)
+GET {{price_web_api_HostAddress}}/pricerecord/V3AA/2026-12-01?currency=GBP
+Accept: application/json
+
+### Fetch in USD, matching the currency of a price stored in USD
+GET {{price_web_api_HostAddress}}/pricerecord.xml/V3AA/2026-12-01?currency=USD
+Accept: application/xml
+
+### Price record (currency defaults to USD when omitted)
+POST {{price_web_api_HostAddress}}/addpricerecord
+Content-Type: application/json
+
+{
+  "symbol": "V3AA",
+  "date": "2026-12-01",
+  "price": 105.25,
+  "currency": "USD"
+}
+
+### FX rate: 1 USD = 0.92 EUR (illustrative value)
+POST {{price_web_api_HostAddress}}/addfxrecord
+Content-Type: application/json
+
+{
+  "baseCurrency": "USD",
+  "quoteCurrency": "EUR",
+  "date": "2026-12-01",
+  "rate": 0.92
+}
+
+### Delete one price record (local network only)
+DELETE {{price_web_api_HostAddress}}/pricerecord/V3AA/2026-12-01
+
+### Delete one FX record (local network only)
+DELETE {{price_web_api_HostAddress}}/fxrecord/USD/EUR/2026-12-01

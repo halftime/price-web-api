@@ -17,6 +17,27 @@ namespace price_web_api.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "9.0.10");
 
+            modelBuilder.Entity("price_web_api.Models.FxRecord", b =>
+                {
+                    b.Property<string>("baseCurrency")
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("quoteCurrency")
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("rate")
+                        .HasColumnType("decimal(18,8)");
+
+                    b.HasKey("baseCurrency", "quoteCurrency", "date");
+
+                    b.ToTable("FxRecords");
+                });
+
             modelBuilder.Entity("price_web_api.Models.Investment", b =>
                 {
                     b.Property<int>("Id")
@@ -61,6 +82,13 @@ namespace price_web_api.Migrations
 
                     b.Property<int?>("InvestmentId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("USD");
 
                     b.Property<decimal>("price")
                         .HasColumnType("decimal(8,2)");

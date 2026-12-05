@@ -3,8 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using price_web_api.Data;
 using price_web_api.Models;
 
-using System.ComponentModel.DataAnnotations;
-
 public static partial class LocalOnlyEndpoint
 {
     public static async Task<IResult> AddPriceRecord(MinimalPriceRec? priceRecord, PriceContext db)
@@ -18,6 +16,16 @@ public static partial class LocalOnlyEndpoint
             return Results.BadRequest("Price must be greater than zero.");
         }
 
+        if (!CurrencyCode.TryNormalize(priceRecord.currency, out var currency))
+        {
+            return Results.BadRequest("Currency must be a three-letter currency code.");
+        }
+
+        if (priceRecord.date == default)
+        {
+            return Results.BadRequest("Date is required and must be a valid date.");
+        }
+
         // Require symbol in the payload
         if (string.IsNullOrWhiteSpace(priceRecord.symbol))
         {
@@ -25,24 +33,27 @@ public static partial class LocalOnlyEndpoint
         }
 
         // Find investment by symbol (case-insensitive)
-        var normalizedSymbol = priceRecord.symbol.Trim().ToUpper();
+        var normalizedSymbol = priceRecord.symbol.Trim().ToUpperInvariant();
         var investment = await db.Investments.FirstOrDefaultAsync(i => i.Symbol.ToUpper() == normalizedSymbol);
         if (investment == null)
         {
             return Results.BadRequest($"No investment found with symbol '{priceRecord.symbol}'.");
         }
 
-        // Check for existing price record by investment id and date
+        priceRecord.symbol = investment.Symbol;
+        priceRecord.currency = currency;
+
+        // Keep one price record per symbol and date, including its currency.
         MinimalPriceRec? existingRecord = await db.PriceRecords.FirstOrDefaultAsync(pr => pr.symbol.ToLower() == investment.Symbol.ToLower() && pr.date == priceRecord.date);
         if (existingRecord != null)
         {
             // Conflict: record already exists, do update and return
             existingRecord.price = priceRecord.price;
+            existingRecord.currency = priceRecord.currency;
             await db.SaveChangesAsync();
             return Results.Conflict(existingRecord);
         }
 
-        // Set the correct InvestmentId
         db.PriceRecords.Add(priceRecord);
         try
         {
